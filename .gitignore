@@ -2,7 +2,8 @@
 infra/.etat/
 # Clé du compte de service : JAMAIS dans le dépôt
 secrets/
-*cle*.json
+cle*.json
+*-cle.json
 *key*.json
 __pycache__/
 *.pyc

@@ -58,22 +58,67 @@ jalon1() {
 }
 
 # ---------------------------------------------------------------------------
-creer_bucket() {
-  local bucket="$1" cycle="$2"
-  if ! existe gcloud storage buckets describe "gs://${bucket}"; then
-    gcloud storage buckets create "gs://${bucket}" \
-      --location="$REGION" \
-      --uniform-bucket-level-access \
-      --public-access-prevention \
-      --default-storage-class=STANDARD
+# Crée un bucket par l'API REST avec TOUTE sa configuration d'un coup : la création ne demande que
+# storage.buckets.create, alors que modifier un bucket existant demande storage.buckets.update.
+creer_bucket_complet() {
+  local bucket="$1" cycle="$2" origine="${3:-}"
+  python3 - "$bucket" "$REGION" "${RACINE}/infra/${cycle}" "$origine" > "${ETAT}/bucket.json" <<'PY'
+import json, sys
+nom, region, cycle, origine = sys.argv[1:5]
+corps = {"name": nom, "location": region, "storageClass": "STANDARD",
+         "iamConfiguration": {"uniformBucketLevelAccess": {"enabled": True}, "publicAccessPrevention": "enforced"},
+         "lifecycle": json.load(open(cycle))}
+if origine:
+    corps["cors"] = [{"origin": [origine], "method": ["PUT"],
+                      "responseHeader": ["Content-Type", "x-goog-content-length-range"], "maxAgeSeconds": 3600}]
+print(json.dumps(corps))
+PY
+  local code
+  code="$(curl -s -o "${ETAT}/reponse.json" -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' \
+    "https://storage.googleapis.com/storage/v1/b?project=${PROJECT_ID}" --data @"${ETAT}/bucket.json")"
+  if [ "$code" = "200" ]; then echo "    créé    gs://${bucket}${origine:+ (CORS : ${origine})}"; else
+    echo "    échec de création de gs://${bucket} (HTTP ${code}) : $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",{}).get("message",""))' "${ETAT}/reponse.json")" >&2
+    return 1
   fi
-  gcloud storage buckets update "gs://${bucket}" --lifecycle-file="${RACINE}/infra/${cycle}"
+}
+
+# Garantit la configuration d'un bucket : modification si on en a le droit, sinon recréation s'il est vide.
+assurer_bucket() {
+  local bucket="$1" cycle="$2" origine="${3:-}"
+  if ! existe gcloud storage buckets describe "gs://${bucket}"; then
+    creer_bucket_complet "$bucket" "$cycle" "$origine"
+    return
+  fi
+  local options=(--lifecycle-file="${RACINE}/infra/${cycle}")
+  if [ -n "$origine" ]; then
+    printf '[{"origin":["%s"],"method":["PUT"],"responseHeader":["Content-Type","x-goog-content-length-range"],"maxAgeSeconds":3600}]' \
+      "$origine" > "${ETAT}/cors.json"
+    options+=(--cors-file="${ETAT}/cors.json")
+  fi
+  if gcloud storage buckets update "gs://${bucket}" "${options[@]}" >/dev/null 2>&1; then
+    echo "    à jour  gs://${bucket}${origine:+ (CORS : ${origine})}"
+  elif [ -z "$(gcloud storage ls "gs://${bucket}/**" 2>/dev/null | head -1)" ]; then
+    echo "    pas le droit de modifier gs://${bucket} ; il est vide : recréation avec la bonne configuration"
+    gcloud storage buckets delete "gs://${bucket}" --quiet >/dev/null
+    creer_bucket_complet "$bucket" "$cycle" "$origine"
+  else
+    echo "    ATTENTION : gs://${bucket} contient des fichiers et ne peut pas être modifié." >&2
+    echo "    Videz-le (ou demandez storage.buckets.update à l'intervenant), puis relancez." >&2
+    return 1
+  fi
 }
 
 jalon2() {
   echo "==> Jalon 2 · Buckets privés (S1) avec cycle de vie (F4)"
-  creer_bucket "$BUCKET_FICHIERS" cycle-fichiers.json   # fichiers : 7 jours
-  creer_bucket "$BUCKET_META" cycle-meta.json           # métadonnées : 8 jours
+  # Le bucket des fichiers reçoit sa règle CORS au jalon 5, quand l'adresse du tunnel est connue.
+  local origine=""; [ -s "${ETAT}/adresse" ] && origine="$(cat "${ETAT}/adresse")"
+  if [ "$BUCKET_UNIQUE" = 1 ]; then
+    assurer_bucket "$BUCKET_FICHIERS" cycle-bucket-unique.json "$origine"
+  else
+    assurer_bucket "$BUCKET_FICHIERS" cycle-fichiers.json "$origine"   # fichiers : 7 jours
+    assurer_bucket "$BUCKET_META" cycle-meta.json                       # métadonnées : 8 jours
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -127,6 +172,11 @@ jalon3() {
 
 # ---------------------------------------------------------------------------
 jalon4() {
+  if [ "$VM_EXISTANTE" = 1 ]; then
+    echo "==> Jalon 4 · VM existante ${VM} (${ZONE}) : rien à créer, vérification de Docker"
+    ssh_vm "docker --version && docker compose version"
+    return
+  fi
   echo "==> Jalon 4 · VPC dédié, Cloud NAT, VM sans IP publique (R1, R2)"
   existe gcloud compute networks describe "$VPC" ||
     gcloud compute networks create "$VPC" --subnet-mode=custom
@@ -188,17 +238,8 @@ maj_adresse() {
   echo "    ${adresse}"
 
   echo "==> CORS du bucket des fichiers : uniquement ${adresse} (S5)"
-  cat > "${ETAT}/cors.json" <<EOF
-[
-  {
-    "origin": ["${adresse}"],
-    "method": ["PUT"],
-    "responseHeader": ["Content-Type", "x-goog-content-length-range"],
-    "maxAgeSeconds": 3600
-  }
-]
-EOF
-  gcloud storage buckets update "gs://${BUCKET_FICHIERS}" --cors-file="${ETAT}/cors.json"
+  local cycle=cycle-fichiers.json; [ "$BUCKET_UNIQUE" = 1 ] && cycle=cycle-bucket-unique.json
+  assurer_bucket "$BUCKET_FICHIERS" "$cycle" "$adresse" || true
 
   echo "==> notifier : nouvelle adresse dans le courriel simulé"
   ssh_vm "set -e
@@ -209,36 +250,48 @@ EOF
 jalon5() {
   exiger_cle
   echo "==> Jalon 5 · Conteneurs sur la VM et tunnel Cloudflare (R3, R4, X1, X2)"
-  local tmp
+  # La VM construit les images à partir de GitHub : ce qui n'est pas poussé n'est pas déployé.
+  if [ -n "$(git -C "$RACINE" status --porcelain 2>/dev/null)" ] || \
+     [ "$(git -C "$RACINE" rev-parse HEAD 2>/dev/null)" != "$(git -C "$RACINE" rev-parse "origin/${BRANCHE}" 2>/dev/null)" ]; then
+    echo "    ATTENTION : des changements locaux ne sont pas sur GitHub ; la VM déploie origin/${BRANCHE}." >&2
+  fi
+  local tmp adresse_connue="https://adresse-pas-encore-connue"
+  [ -s "${ETAT}/adresse" ] && adresse_connue="$(cat "${ETAT}/adresse")"
   tmp="$(mktemp -d)"
-  tar -C "$RACINE" --exclude='__pycache__' -czf "${tmp}/app.tgz" api frontend evenements docker-compose.yml
-  cat > "${tmp}/env" <<EOF
-BUCKET_FICHIERS=${BUCKET_FICHIERS}
-BUCKET_META=${BUCKET_META}
-TAILLE_MAX_OCTETS=${TAILLE_MAX_OCTETS}
-DUREE_JOURS=7
-LIMITE_A_L_ENVOI=${LIMITE_A_L_ENVOI}
-ABONNEMENT_OBJETS=projects/${PROJECT_ID}/subscriptions/${ABO_OBJETS}
-SUJET_PRET=projects/${PROJECT_ID}/topics/${SUJET_PRET}
-ABONNEMENT_PRET=projects/${PROJECT_ID}/subscriptions/${ABO_PRET}
-ADRESSE_PUBLIQUE=https://adresse-pas-encore-connue
-EOF
-  gcloud compute scp "${tmp}/app.tgz" "${tmp}/env" "${VM}:/tmp/" --zone="$ZONE" --tunnel-through-iap --quiet
-  # La clé voyage seule, puis n'est lisible que par l'utilisateur des conteneurs (lecture seule).
-  gcloud compute scp "$CLE_JSON" "${VM}:/tmp/cle.json" --zone="$ZONE" --tunnel-through-iap --quiet
+  {
+    echo "BUCKET_FICHIERS=${BUCKET_FICHIERS}"
+    echo "BUCKET_META=${BUCKET_META}"
+    echo "PREFIXE_META=${PREFIXE_META}"
+    echo "TAILLE_MAX_OCTETS=${TAILLE_MAX_OCTETS}"
+    echo "DUREE_JOURS=7"
+    echo "LIMITE_A_L_ENVOI=${LIMITE_A_L_ENVOI}"
+    echo "ABONNEMENT_OBJETS=projects/${PROJECT_ID}/subscriptions/${ABO_OBJETS}"
+    echo "SUJET_PRET=projects/${PROJECT_ID}/topics/${SUJET_PRET}"
+    echo "ABONNEMENT_PRET=projects/${PROJECT_ID}/subscriptions/${ABO_PRET}"
+    echo "ADRESSE_PUBLIQUE=${adresse_connue}"
+  } > "${tmp}/env"
+  # Seuls la configuration et la clé voyagent par SSH.
+  gcloud compute scp "${tmp}/env" "${VM}:/tmp/ct-env" --zone="$ZONE" --tunnel-through-iap --quiet
+  gcloud compute scp "$CLE_JSON" "${VM}:/tmp/ct-cle.json" --zone="$ZONE" --tunnel-through-iap --quiet
   rm -rf "$tmp"
 
+  # Clone, ou mise à jour d'un dossier existant : .env et secrets/ sont ignorés par Git, donc conservés.
   ssh_vm "set -e
+    command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git; }
     sudo mkdir -p ${DOSSIER_VM}/secrets
-    sudo tar -xzf /tmp/app.tgz -C ${DOSSIER_VM}
-    sudo mv /tmp/env ${DOSSIER_VM}/.env
-    sudo mv /tmp/cle.json ${DOSSIER_VM}/secrets/cle.json
-    sudo chown ${UID_CONTENEURS}:${UID_CONTENEURS} ${DOSSIER_VM}/secrets/cle.json
-    sudo chmod 400 ${DOSSIER_VM}/secrets/cle.json
+    cd ${DOSSIER_VM}
+    [ -d .git ] || sudo git init -q
+    sudo git remote remove origin 2>/dev/null || true
+    sudo git remote add origin ${DEPOT_GIT}
+    sudo git fetch -q --depth 1 origin ${BRANCHE}
+    sudo git reset -q --hard FETCH_HEAD
+    sudo git log -1 --format='    code déployé : %h %s'
+    sudo mv /tmp/ct-env ${DOSSIER_VM}/.env
+    sudo mv /tmp/ct-cle.json ${DOSSIER_VM}/secrets/cle.json
+    sudo chown -R ${UID_CONTENEURS}:${UID_CONTENEURS} ${DOSSIER_VM}/secrets
     sudo chmod 700 ${DOSSIER_VM}/secrets
-    sudo chown ${UID_CONTENEURS}:${UID_CONTENEURS} ${DOSSIER_VM}/secrets
-    rm -f /tmp/app.tgz
-    cd ${DOSSIER_VM} && sudo docker compose up -d --build
+    sudo chmod 400 ${DOSSIER_VM}/secrets/cle.json
+    sudo docker compose up -d --build
     sudo docker compose ps"
 
   maj_adresse
@@ -258,13 +311,18 @@ EOF
 
 # ---------------------------------------------------------------------------
 jalon6() {
-  echo "==> Jalon 6 · Notification du bucket des fichiers vers ${SUJET_OBJETS}"
+  echo "==> Jalon 6 · Notification du bucket des fichiers vers ${SUJET_OBJETS} (objets uploads/ seulement)"
   if gcloud storage buckets notifications list "gs://${BUCKET_FICHIERS}" --format='value(topic)' 2>/dev/null \
       | grep -q "/topics/${SUJET_OBJETS}\$"; then
     echo "    déjà en place"
-  else
-    gcloud storage buckets notifications create "gs://${BUCKET_FICHIERS}" \
-      --topic="$SUJET_OBJETS" --event-types=OBJECT_FINALIZE --payload-format=json
+  elif ! gcloud storage buckets notifications create "gs://${BUCKET_FICHIERS}" --topic="$SUJET_OBJETS" \
+      --event-types=OBJECT_FINALIZE --payload-format=json --object-prefix=uploads/ 2>"${ETAT}/notif.err"; then
+    echo "    REFUSÉ : $(tail -1 "${ETAT}/notif.err")"
+    echo "    À faire lancer par l'intervenant :"
+    echo "      gcloud pubsub topics add-iam-policy-binding ${SUJET_OBJETS} --project=${PROJECT_ID} \\"
+    echo "        --member=serviceAccount:$(gcloud storage service-agent --project="$PROJECT_ID") --role=roles/pubsub.publisher"
+    echo "      gcloud storage buckets notifications create gs://${BUCKET_FICHIERS} --topic=projects/${PROJECT_ID}/topics/${SUJET_OBJETS} \\"
+    echo "        --event-types=OBJECT_FINALIZE --payload-format=json --object-prefix=uploads/"
   fi
   echo "==> Conteneurs de la chaîne d'événements"
   ssh_vm "cd ${DOSSIER_VM} && sudo docker compose ps on-upload notifier && sudo docker compose logs --tail=5 on-upload notifier"

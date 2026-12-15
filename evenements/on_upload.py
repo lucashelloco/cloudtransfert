@@ -20,6 +20,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import pubsub_v1, storage
 
 BUCKET_META = os.environ["BUCKET_META"]
+PREFIXE_META = os.environ.get("PREFIXE_META", "")      # « meta/ » si un seul bucket
 ABONNEMENT = os.environ["ABONNEMENT_OBJETS"]   # projects/<projet>/subscriptions/ct-on-upload
 SUJET_PRET = os.environ["SUJET_PRET"]          # projects/<projet>/topics/ct-fichier-pret
 TAILLE_MAX_OCTETS = int(os.environ.get("TAILLE_MAX_OCTETS", 5 * 1024**3))
@@ -54,7 +55,7 @@ def traiter(objet: dict) -> None:
     taille = int(objet.get("size", 0))
     generation_objet = int(objet["generation"])
 
-    blob_meta = stockage.bucket(BUCKET_META).blob(f"{transfert_id}.json")
+    blob_meta = stockage.bucket(BUCKET_META).blob(f"{PREFIXE_META}{transfert_id}.json")
     try:
         blob_meta.reload()
         meta = json.loads(blob_meta.download_as_text(if_generation_match=blob_meta.generation))

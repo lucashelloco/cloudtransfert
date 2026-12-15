@@ -100,6 +100,16 @@ gcloud config set project labs-infal105-2026
 ./infra/deploy.sh verifier
 ```
 
+**Code sur la VM** : le jalon 5 clone ce dépôt GitHub public dans `/opt/cloudtransfert` (ou le met à jour),
+puis construit les images sur place. Seuls `.env` et la clé sont copiés par SSH. Pousse tes commits avant
+de déployer : la VM déploie `origin/main`.
+
+**Cible `bitseater`** (choix de l'intervenant) : `CIBLE=bitseater ./infra/deploy.sh <jalon>` utilise la VM
+existante `bitseater` (`europe-west9-a`) au lieu de créer `ct-vm`. Les buckets restent ceux du jalon 2.
+Comme on n'a pas le droit de modifier un bucket (`storage.buckets.update`), le script le recrée, s'il est vide,
+avec toute sa configuration (région, accès privé, cycle de vie, CORS) : la création ne demande que
+`storage.buckets.create`.
+
 **Après un redémarrage du tunnel** (l'adresse d'un tunnel rapide change) : `./infra/deploy.sh adresse`
 met à jour la règle CORS et l'adresse du courriel simulé, puis relance notifier.
 

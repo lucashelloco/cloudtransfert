@@ -33,6 +33,8 @@ def env_obligatoire(nom: str) -> str:
 
 BUCKET_FICHIERS = env_obligatoire("BUCKET_FICHIERS")
 BUCKET_META = env_obligatoire("BUCKET_META")
+# Préfixe des JSON : vide avec deux buckets, « meta/ » quand fichiers et métadonnées partagent un bucket.
+PREFIXE_META = os.environ.get("PREFIXE_META", "")
 TAILLE_MAX_OCTETS = int(os.environ.get("TAILLE_MAX_OCTETS", 5 * 1024**3))  # 5 Go
 DUREE_JOURS = int(os.environ.get("DUREE_JOURS", 7))
 # Bonus : imposer dans l'URL signée que le corps envoyé fasse exactement la taille annoncée.
@@ -107,7 +109,7 @@ def maintenant() -> datetime:
 
 def lire_meta(transfert_id: str) -> dict | None:
     try:
-        return json.loads(bucket_meta().blob(f"{transfert_id}.json").download_as_text())
+        return json.loads(bucket_meta().blob(f"{PREFIXE_META}{transfert_id}.json").download_as_text())
     except NotFound:
         return None
 
@@ -166,7 +168,7 @@ def creer_transfert():
         "expire": (cree + timedelta(days=DUREE_JOURS)).isoformat(),
     }
     # if_generation_match=0 : l'écriture échoue si le fichier existe déjà (jamais d'écrasement).
-    bucket_meta().blob(f"{transfert_id}.json").upload_from_string(
+    bucket_meta().blob(f"{PREFIXE_META}{transfert_id}.json").upload_from_string(
         json.dumps(meta, ensure_ascii=False),
         content_type="application/json",
         if_generation_match=0,
