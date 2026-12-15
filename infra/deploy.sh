@@ -371,10 +371,10 @@ deployer_fonctions() {
      "${RACINE}/evenements/on_upload.py" "${RACINE}/evenements/notifier.py" "$src/"
   local commun=(--source="$src" --base-image=python312 --region="$REGION" --service-account="$SA_FONCTIONS"
                 --no-allow-unauthenticated --ingress=internal --max-instances=5 --memory=512Mi --quiet)
-  gcloud run deploy "$FN_ON_UPLOAD" --function=on_upload_fn "${commun[@]}" \
-    --set-env-vars="BUCKET_META=${BUCKET_META},PREFIXE_META=${PREFIXE_META},SUJET_PRET=projects/${PROJECT_ID}/topics/${SUJET_PRET},TAILLE_MAX_OCTETS=${TAILLE_MAX_OCTETS}"
-  gcloud run deploy "$FN_NOTIFIER" --function=notifier_fn "${commun[@]}" \
-    --set-env-vars="ADRESSE_PUBLIQUE=${adresse}"
+  # main.py charge les deux modules : chaque fonction reçoit donc toutes les variables.
+  local vars="BUCKET_META=${BUCKET_META},PREFIXE_META=${PREFIXE_META},SUJET_PRET=projects/${PROJECT_ID}/topics/${SUJET_PRET},TAILLE_MAX_OCTETS=${TAILLE_MAX_OCTETS},ADRESSE_PUBLIQUE=${adresse}"
+  gcloud run deploy "$FN_ON_UPLOAD" --function=on_upload_fn "${commun[@]}" --set-env-vars="$vars"
+  gcloud run deploy "$FN_NOTIFIER" --function=notifier_fn "${commun[@]}" --set-env-vars="$vars"
   rm -rf "$src"
 
   echo "==> Déclencheurs Eventarc (Pub/Sub -> fonctions)"

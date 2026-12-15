@@ -34,6 +34,16 @@ else
   silence gcloud compute networks delete "$VPC"
 fi
 
+etape "Cloud Run functions et leurs déclencheurs Eventarc (abonnements push compris)"
+for fn in "$FN_ON_UPLOAD" "$FN_NOTIFIER"; do
+  silence gcloud eventarc triggers delete "${fn}-declencheur" --location="$REGION"
+  silence gcloud run services delete "$fn" --region="$REGION"
+done
+etape "Images des fonctions (dépôt cloud-run-source-deploy, créé par le déploiement depuis les sources)"
+for fn in "$FN_ON_UPLOAD" "$FN_NOTIFIER"; do
+  silence gcloud artifacts docker images delete "${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${fn}" --delete-tags
+done
+
 etape "Buckets et leur contenu (la notification du bucket part avec lui)"
 for b in "$BUCKET_FICHIERS" "$BUCKET_META"; do silence gcloud storage rm -r "gs://${b}"; done
 
@@ -62,6 +72,8 @@ else
   echo "--- Réseaux";    gcloud compute networks list --filter="name=${VPC}"
   echo "--- Routeurs";   gcloud compute routers list --filter="name=${ROUTEUR}"
 fi
+echo "--- Fonctions";    gcloud run services list --region="$REGION" --format='value(metadata.name)' | grep -xE "(${FN_ON_UPLOAD}|${FN_NOTIFIER})" || echo "(aucune)"
+echo "--- Déclencheurs";  gcloud eventarc triggers list --location="$REGION" --format='value(name.basename())' 2>/dev/null | grep -E "^(${FN_ON_UPLOAD}|${FN_NOTIFIER})-declencheur$" || echo "(aucun)"
 echo "--- Sujets";       gcloud pubsub topics list --filter="name~(${SUJET_OBJETS}|${SUJET_PRET})"
 echo "--- Abonnements";  gcloud pubsub subscriptions list --filter="name~(${ABO_OBJETS}|${ABO_PRET})"
 echo "--- Buckets";      gcloud storage buckets list --format='value(name)' | grep -xE "(${BUCKET_FICHIERS}|${BUCKET_META})" || echo "(aucun)"
