@@ -1,0 +1,19 @@
+# Test en local uniquement, sur ton Mac : NE PAS utiliser sur la VM (R3 interdit de publier un port).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+#   puis ouvrir http://localhost:8080        (Ctrl+C pour arrêter)
+#
+# Ce qui marche en local : les pages, la validation du formulaire, les refus de l'API.
+# Ce qui ne marche pas : l'envoi réel d'un fichier (pas de compte de service pour signer les URL).
+
+services:
+  api:
+    env_file: !override
+      - .env.example            # valeurs de test : pas besoin de créer un .env
+
+  frontend:
+    ports:
+      - "127.0.0.1:8080:8080"   # accessible depuis ce Mac seulement, pas depuis le réseau
+
+  cloudflared:
+    profiles: ["tunnel"]        # pas de tunnel public en local

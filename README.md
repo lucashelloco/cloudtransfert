@@ -49,6 +49,17 @@ curl http://127.0.0.1:8080/sante      # ok
 
 La signature d'URL sans clé ne fonctionne qu'une fois l'API sur la VM, avec son compte de service.
 
+## Tester les pages dans le navigateur (Docker, en local)
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+
+Ouvre http://localhost:8080. `docker-compose.local.yml` publie le port sur `127.0.0.1` seulement,
+utilise les valeurs de `.env.example` et ne lance pas le tunnel. Il ne doit pas servir sur la VM (R3).
+Le clic sur « Envoyer » échoue en local (« Erreur 500 ») : il faut le compte de service pour signer l'URL.
+Pour arrêter : `Ctrl+C`, puis `docker compose -f docker-compose.yml -f docker-compose.local.yml down`.
+
 ## Déployer (Cloud Shell)
 
 ```bash
