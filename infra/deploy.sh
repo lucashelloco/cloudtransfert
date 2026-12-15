@@ -158,7 +158,7 @@ jalon3() {
 
   # Cloud Storage publie ses notifications via son agent de service, sur ce sujet seulement.
   local agent_gcs
-  agent_gcs="$(gcloud storage service-agent --project="$PROJECT_ID")"
+  agent_gcs="$(gcloud storage service-agent --project="$PROJECT_ID" | tr -d "[:space:]")"
   essayer "publisher de l'agent Cloud Storage sur ${SUJET_OBJETS}" \
     gcloud pubsub topics add-iam-policy-binding "$SUJET_OBJETS" --member="serviceAccount:${agent_gcs}" --role=roles/pubsub.publisher
 
@@ -324,7 +324,7 @@ jalon6() {
     echo "    REFUSÉ : $(tail -1 "${ETAT}/notif.err")"
     echo "    À faire lancer par l'intervenant :"
     echo "      gcloud pubsub topics add-iam-policy-binding ${SUJET_OBJETS} --project=${PROJECT_ID} \\"
-    echo "        --member=serviceAccount:$(gcloud storage service-agent --project="$PROJECT_ID") --role=roles/pubsub.publisher"
+    echo "        --member=serviceAccount:$(gcloud storage service-agent --project="$PROJECT_ID" | tr -d "[:space:]") --role=roles/pubsub.publisher"
     echo "      gcloud storage buckets notifications create gs://${BUCKET_FICHIERS} --topic=projects/${PROJECT_ID}/topics/${SUJET_OBJETS} \\"
     echo "        --event-types=OBJECT_FINALIZE --payload-format=json --object-prefix=uploads/"
   fi
