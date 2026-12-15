@@ -143,10 +143,14 @@ jalon3() {
   echo "==> Jalon 3 · Sujets, abonnements et rôles du compte ${SA_EMAIL}"
   existe gcloud pubsub topics describe "$SUJET_OBJETS" || gcloud pubsub topics create "$SUJET_OBJETS"
   existe gcloud pubsub topics describe "$SUJET_PRET"   || gcloud pubsub topics create "$SUJET_PRET"
-  existe gcloud pubsub subscriptions describe "$ABO_OBJETS" ||
-    gcloud pubsub subscriptions create "$ABO_OBJETS" --topic="$SUJET_OBJETS" --ack-deadline=60
-  existe gcloud pubsub subscriptions describe "$ABO_PRET" ||
-    gcloud pubsub subscriptions create "$ABO_PRET" --topic="$SUJET_PRET" --ack-deadline=30
+  # Abonnements « pull » : seulement pour les conteneurs on-upload et notifier. En mode fonctions,
+  # Eventarc crée ses propres abonnements « push » (deploy.sh fonctions).
+  if [ "$MODE_EVENEMENTS" = conteneurs ]; then
+    existe gcloud pubsub subscriptions describe "$ABO_OBJETS" ||
+      gcloud pubsub subscriptions create "$ABO_OBJETS" --topic="$SUJET_OBJETS" --ack-deadline=60
+    existe gcloud pubsub subscriptions describe "$ABO_PRET" ||
+      gcloud pubsub subscriptions create "$ABO_PRET" --topic="$SUJET_PRET" --ack-deadline=30
+  fi
 
   local m="serviceAccount:${SA_EMAIL}"
   # Signer les URL d'envoi et de lecture, supprimer un fichier trop gros.
@@ -156,10 +160,12 @@ jalon3() {
   essayer "objectUser sur gs://${BUCKET_META}" \
     gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_META}" --member="$m" --role=roles/storage.objectUser
   # on-upload lit les notifications d'objets ; notifier lit les messages « fichier prêt ».
-  essayer "subscriber sur ${ABO_OBJETS}" \
-    gcloud pubsub subscriptions add-iam-policy-binding "$ABO_OBJETS" --member="$m" --role=roles/pubsub.subscriber
-  essayer "subscriber sur ${ABO_PRET}" \
-    gcloud pubsub subscriptions add-iam-policy-binding "$ABO_PRET" --member="$m" --role=roles/pubsub.subscriber
+  if [ "$MODE_EVENEMENTS" = conteneurs ]; then
+    essayer "subscriber sur ${ABO_OBJETS}" \
+      gcloud pubsub subscriptions add-iam-policy-binding "$ABO_OBJETS" --member="$m" --role=roles/pubsub.subscriber
+    essayer "subscriber sur ${ABO_PRET}" \
+      gcloud pubsub subscriptions add-iam-policy-binding "$ABO_PRET" --member="$m" --role=roles/pubsub.subscriber
+  fi
   # on-upload publie « fichier prêt ».
   essayer "publisher sur ${SUJET_PRET}" \
     gcloud pubsub topics add-iam-policy-binding "$SUJET_PRET" --member="$m" --role=roles/pubsub.publisher
@@ -396,6 +402,10 @@ deployer_fonctions() {
 arreter_conteneurs_evenements() {
   echo "==> Arrêt des conteneurs on-upload et notifier sur ${VM} (remplacés par les fonctions)"
   ssh_vm "cd ${DOSSIER_VM} && sudo docker compose --profile evenements-conteneurs rm -sf on-upload notifier && sudo docker compose ps"
+  echo "==> Suppression des abonnements pull qu'ils lisaient (Eventarc a les siens)"
+  for a in "$ABO_OBJETS" "$ABO_PRET"; do
+    gcloud pubsub subscriptions delete "$a" --quiet >/dev/null 2>&1 && echo "    supprimé : $a" || echo "    absent : $a"
+  done
 }
 
 # ---------------------------------------------------------------------------
