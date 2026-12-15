@@ -238,8 +238,12 @@ maj_adresse() {
   echo "    ${adresse}"
 
   echo "==> CORS du bucket des fichiers : uniquement ${adresse} (S5)"
-  local cycle=cycle-fichiers.json; [ "$BUCKET_UNIQUE" = 1 ] && cycle=cycle-bucket-unique.json
-  assurer_bucket "$BUCKET_FICHIERS" "$cycle" "$adresse" || true
+  if gcloud storage buckets describe "gs://${BUCKET_FICHIERS}" --format='value(cors_config)' 2>/dev/null | grep -qF "$adresse"; then
+    echo "    déjà en place"
+  else
+    local cycle=cycle-fichiers.json; [ "$BUCKET_UNIQUE" = 1 ] && cycle=cycle-bucket-unique.json
+    assurer_bucket "$BUCKET_FICHIERS" "$cycle" "$adresse" || true
+  fi
 
   echo "==> notifier : nouvelle adresse dans le courriel simulé"
   ssh_vm "set -e
