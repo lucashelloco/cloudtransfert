@@ -13,21 +13,24 @@ if [ -n "$CIBLE" ]; then
   source "${RACINE}/infra/cible-${CIBLE}.env"
 fi
 
+# Suffixe ajouté à tous les noms : le projet est partagé par la classe (ex. -lucas-h).
+SUFFIXE="${SUFFIXE:-}"
+
 REGION="europe-west9"          # Paris (X3)
 ZONE="${ZONE:-europe-west9-b}"
 
-BUCKET_FICHIERS="${BUCKET_FICHIERS:-${PROJECT_ID}-ct-fichiers}"
-BUCKET_META="${BUCKET_META:-${PROJECT_ID}-ct-meta}"
+BUCKET_FICHIERS="${BUCKET_FICHIERS:-${PROJECT_ID}-ct-fichiers${SUFFIXE}}"
+BUCKET_META="${BUCKET_META:-${PROJECT_ID}-ct-meta${SUFFIXE}}"
 PREFIXE_META="${PREFIXE_META:-}"                  # « meta/ » si un seul bucket
 BUCKET_UNIQUE=0; [ "$BUCKET_FICHIERS" = "$BUCKET_META" ] && BUCKET_UNIQUE=1
 VM_EXISTANTE="${VM_EXISTANTE:-0}"                 # 1 = ne pas créer la VM ni son réseau
 
 # Chaîne d'événements, entièrement sur la VM :
 # Cloud Storage -> SUJET_OBJETS -> ABO_OBJETS (on-upload) -> SUJET_PRET -> ABO_PRET (notifier)
-SUJET_OBJETS="ct-objets"
-ABO_OBJETS="ct-on-upload"
-SUJET_PRET="ct-fichier-pret"
-ABO_PRET="ct-notifier"
+SUJET_OBJETS="ct-objets${SUFFIXE}"
+ABO_OBJETS="${SUJET_OBJETS}-sub"          # lu par on-upload
+SUJET_PRET="ct-fichier-pret${SUFFIXE}"
+ABO_PRET="${SUJET_PRET}-sub"              # lu par notifier
 
 # Clé JSON du compte de service unique, fournie par l'intervenant. Hors du dépôt Git (.gitignore).
 CLE_JSON="${CLE_JSON:-${RACINE}/secrets/cle.json}"
@@ -38,13 +41,13 @@ else
   SA_EMAIL=""
 fi
 
-VPC="ct-vpc"
-SOUS_RESEAU="ct-sous-reseau"
+VPC="ct-vpc${SUFFIXE}"
+SOUS_RESEAU="ct-sous-reseau${SUFFIXE}"
 PLAGE="10.10.0.0/24"
-ROUTEUR="ct-routeur"
-NAT="ct-nat"
-PAREFEU_SSH="ct-autoriser-ssh-iap"
-VM="${VM:-ct-vm}"
+ROUTEUR="ct-routeur${SUFFIXE}"
+NAT="ct-nat${SUFFIXE}"
+PAREFEU_SSH="ct-autoriser-ssh-iap${SUFFIXE}"
+VM="${VM:-ct-vm${SUFFIXE}}"
 
 TAILLE_MAX_OCTETS=$((5 * 1024 * 1024 * 1024))   # 5 Go (F3)
 LIMITE_A_L_ENVOI="${LIMITE_A_L_ENVOI:-0}"         # 1 = bonus « limite dès l'envoi »
