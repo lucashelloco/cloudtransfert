@@ -14,12 +14,25 @@ read -r -p "Confirmer en tapant « supprimer » : " reponse
 etape() { echo "==> $*"; }
 silence() { "$@" --quiet >/dev/null 2>&1 && echo "    supprimé" || echo "    absent ou déjà supprimé"; }
 
-etape "VM (conteneurs et copie de la clé compris), pare-feu, Cloud NAT, routeur, sous-réseau, VPC"
-silence gcloud compute instances delete "$VM" --zone="$ZONE"
-silence gcloud compute firewall-rules delete "$PAREFEU_SSH"
-silence gcloud compute routers delete "$ROUTEUR" --region="$REGION"
-silence gcloud compute networks subnets delete "$SOUS_RESEAU" --region="$REGION"
-silence gcloud compute networks delete "$VPC"
+if [ "$VM_EXISTANTE" = 1 ]; then
+  # VM fournie pour le TP (ex. bitseater) : on n'y retire que ce que deploy.sh y a mis.
+  etape "VM ${VM} conservée : arrêt des conteneurs, suppression des images, du code et de la copie de la clé"
+  gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet --command="
+    if [ -d ${DOSSIER_VM} ]; then
+      cd ${DOSSIER_VM} && sudo docker compose down --rmi local --volumes --remove-orphans
+      cd / && sudo rm -rf ${DOSSIER_VM}
+      echo '    supprimé'
+    else
+      echo '    absent ou déjà supprimé'
+    fi" 2>/dev/null | grep -E '^\s{4}'
+else
+  etape "VM (conteneurs et copie de la clé compris), pare-feu, Cloud NAT, routeur, sous-réseau, VPC"
+  silence gcloud compute instances delete "$VM" --zone="$ZONE"
+  silence gcloud compute firewall-rules delete "$PAREFEU_SSH"
+  silence gcloud compute routers delete "$ROUTEUR" --region="$REGION"
+  silence gcloud compute networks subnets delete "$SOUS_RESEAU" --region="$REGION"
+  silence gcloud compute networks delete "$VPC"
+fi
 
 etape "Buckets et leur contenu (la notification du bucket part avec lui)"
 for b in "$BUCKET_FICHIERS" "$BUCKET_META"; do silence gcloud storage rm -r "gs://${b}"; done
@@ -40,12 +53,18 @@ rm -rf "$ETAT"
 
 echo
 echo "==================== Preuve du nettoyage ===================="
-echo "--- Instances";    gcloud compute instances list --filter="name=${VM}"
-echo "--- Réseaux";      gcloud compute networks list --filter="name=${VPC}"
-echo "--- Routeurs";     gcloud compute routers list --filter="name=${ROUTEUR}"
+if [ "$VM_EXISTANTE" = 1 ]; then
+  echo "--- Dossier ${DOSSIER_VM} sur ${VM}"
+  gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+    --command="ls -d ${DOSSIER_VM} 2>/dev/null || echo '(absent)'; sudo docker ps --filter name=cloudtransfert --format '{{.Names}}'" 2>/dev/null
+else
+  echo "--- Instances";  gcloud compute instances list --filter="name=${VM}"
+  echo "--- Réseaux";    gcloud compute networks list --filter="name=${VPC}"
+  echo "--- Routeurs";   gcloud compute routers list --filter="name=${ROUTEUR}"
+fi
 echo "--- Sujets";       gcloud pubsub topics list --filter="name~(${SUJET_OBJETS}|${SUJET_PRET})"
 echo "--- Abonnements";  gcloud pubsub subscriptions list --filter="name~(${ABO_OBJETS}|${ABO_PRET})"
-echo "--- Buckets";      gcloud storage buckets list --format='value(name)' | grep -E 'ct-(fichiers|meta)' || echo "(aucun)"
+echo "--- Buckets";      gcloud storage buckets list --format='value(name)' | grep -xE "(${BUCKET_FICHIERS}|${BUCKET_META})" || echo "(aucun)"
 echo
 echo "Reste à faire hors du script : supprimer la clé locale (${CLE_JSON})"
 echo "et demander à l'intervenant de révoquer cette clé du compte de service."
