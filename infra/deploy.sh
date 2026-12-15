@@ -58,6 +58,15 @@ jalon1() {
 }
 
 # ---------------------------------------------------------------------------
+# Sujets visés par les notifications d'un bucket (gcloud les range sous « Notification Configuration »).
+sujets_notifies() {
+  gcloud storage buckets notifications list "gs://$1" --format=json 2>/dev/null | python3 -c '
+import json, sys
+for n in json.load(sys.stdin):
+    c = n.get("Notification Configuration", n)
+    print(c.get("topic", ""), ",".join(c.get("event_types", [])), c.get("object_name_prefix", ""))'
+}
+
 # Crée un bucket par l'API REST avec TOUTE sa configuration d'un coup : la création ne demande que
 # storage.buckets.create, alors que modifier un bucket existant demande storage.buckets.update.
 creer_bucket_complet() {
@@ -98,6 +107,13 @@ assurer_bucket() {
   fi
   if gcloud storage buckets update "gs://${bucket}" "${options[@]}" >/dev/null 2>&1; then
     echo "    à jour  gs://${bucket}${origine:+ (CORS : ${origine})}"
+  elif [ -n "$(sujets_notifies "$bucket")" ]; then
+    # Recréer le bucket supprimerait sa notification, que nous ne pouvons pas recréer nous-mêmes.
+    echo "    ATTENTION : gs://${bucket} porte une notification Pub/Sub : pas de recréation." >&2
+    echo "    Demandez à l'intervenant de lancer :" >&2
+    echo "      gcloud storage buckets update gs://${bucket} --cors-file=cors.json" >&2
+    [ -s "${ETAT}/cors.json" ] && echo "    avec cors.json = $(cat "${ETAT}/cors.json")" >&2
+    return 1
   elif [ -z "$(gcloud storage ls "gs://${bucket}/**" 2>/dev/null | head -1)" ]; then
     echo "    pas le droit de modifier gs://${bucket} ; il est vide : recréation avec la bonne configuration"
     gcloud storage buckets delete "gs://${bucket}" --quiet >/dev/null
@@ -314,15 +330,6 @@ jalon5() {
 }
 
 # ---------------------------------------------------------------------------
-# Sujets visés par les notifications d'un bucket (gcloud les range sous « Notification Configuration »).
-sujets_notifies() {
-  gcloud storage buckets notifications list "gs://$1" --format=json 2>/dev/null | python3 -c '
-import json, sys
-for n in json.load(sys.stdin):
-    c = n.get("Notification Configuration", n)
-    print(c.get("topic", ""), ",".join(c.get("event_types", [])), c.get("object_name_prefix", ""))'
-}
-
 jalon6() {
   echo "==> Jalon 6 · Notification du bucket des fichiers vers ${SUJET_OBJETS} (objets uploads/ seulement)"
   if sujets_notifies "$BUCKET_FICHIERS" | grep -q "/topics/${SUJET_OBJETS} "; then
