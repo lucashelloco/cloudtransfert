@@ -4,12 +4,14 @@
 #   puis ouvrir http://localhost:8080        (Ctrl+C pour arrêter)
 #
 # Ce qui marche en local : les pages, la validation du formulaire, les refus de l'API.
-# Ce qui ne marche pas : l'envoi réel d'un fichier (pas de compte de service pour signer les URL).
+# Ce qui ne marche pas : l'envoi réel d'un fichier (pas de clé du compte de service sur le Mac).
 
 services:
   api:
     env_file: !override
       - .env.example            # valeurs de test : pas besoin de créer un .env
+    environment: !reset {}      # pas de clé en local
+    volumes: !reset []
 
   frontend:
     ports:
@@ -17,3 +19,9 @@ services:
 
   cloudflared:
     profiles: ["tunnel"]        # pas de tunnel public en local
+
+  on-upload:
+    profiles: ["gcp"]           # besoin de Pub/Sub et de la clé : seulement sur la VM
+
+  notifier:
+    profiles: ["gcp"]

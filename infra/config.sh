@@ -9,12 +9,23 @@ ZONE="europe-west9-b"
 
 BUCKET_FICHIERS="${PROJECT_ID}-ct-fichiers"
 BUCKET_META="${PROJECT_ID}-ct-meta"
-SUJET="ct-fichier-pret"
 
-SA_API="ct-api"
-SA_EVT="ct-evenements"
-SA_API_EMAIL="${SA_API}@${PROJECT_ID}.iam.gserviceaccount.com"
-SA_EVT_EMAIL="${SA_EVT}@${PROJECT_ID}.iam.gserviceaccount.com"
+# Chaîne d'événements, entièrement sur la VM :
+# Cloud Storage -> SUJET_OBJETS -> ABO_OBJETS (on-upload) -> SUJET_PRET -> ABO_PRET (notifier)
+SUJET_OBJETS="ct-objets"
+ABO_OBJETS="ct-on-upload"
+SUJET_PRET="ct-fichier-pret"
+ABO_PRET="ct-notifier"
+
+# Clé JSON du compte de service unique, fournie par l'intervenant. Hors du dépôt Git (.gitignore).
+RACINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLE_JSON="${CLE_JSON:-${RACINE}/secrets/cle.json}"
+# Adresse du compte, lue dans la clé (seul le champ client_email est lu, jamais la clé privée).
+if [ -f "$CLE_JSON" ]; then
+  SA_EMAIL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["client_email"])' "$CLE_JSON")"
+else
+  SA_EMAIL=""
+fi
 
 VPC="ct-vpc"
 SOUS_RESEAU="ct-sous-reseau"
@@ -28,7 +39,7 @@ TAILLE_MAX_OCTETS=$((5 * 1024 * 1024 * 1024))   # 5 Go (F3)
 LIMITE_A_L_ENVOI="${LIMITE_A_L_ENVOI:-0}"         # 1 = bonus « limite dès l'envoi »
 
 DOSSIER_VM="/opt/cloudtransfert"
-RACINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UID_CONTENEURS=10001               # utilisateur des conteneurs Python : seul lecteur de la clé sur la VM
 ETAT="${RACINE}/infra/.etat"       # adresse publique du tunnel (non versionné)
 mkdir -p "$ETAT"
 

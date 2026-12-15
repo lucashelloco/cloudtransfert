@@ -21,6 +21,7 @@ from flask import Flask, jsonify, request
 from google.api_core.exceptions import NotFound
 from google.auth.transport.requests import Request as AuthRequest
 from google.cloud import storage
+from google.oauth2 import service_account
 
 
 def env_obligatoire(nom: str) -> str:
@@ -63,9 +64,11 @@ def bucket_meta() -> storage.Bucket:
     return client().bucket(BUCKET_META)
 
 
-# Signature sans fichier de clé : on récupère le jeton du compte de service de la VM
-# (serveur de métadonnées) et Cloud Storage fait signer l'URL par l'API IAM (signBlob).
-# Le compte doit avoir roles/iam.serviceAccountTokenCreator sur lui-même.
+# Deux façons de signer une URL, choisies selon les identifiants trouvés :
+# - clé JSON du compte de service (GOOGLE_APPLICATION_CREDENTIALS, choix de l'intervenant) :
+#   la bibliothèque signe elle-même avec la clé privée ;
+# - sinon, compte de service de la VM, sans clé : Cloud Storage fait signer par l'API IAM (signBlob),
+#   ce qui demande roles/iam.serviceAccountTokenCreator du compte sur lui-même.
 _verrou = threading.Lock()
 
 
@@ -75,12 +78,14 @@ def identifiants():
     return creds
 
 
-def jeton_et_compte() -> tuple[str, str]:
+def options_signature() -> dict:
     creds = identifiants()
+    if isinstance(creds, service_account.Credentials):
+        return {"credentials": creds}
     with _verrou:
         if not creds.valid:
             creds.refresh(AuthRequest())
-        return creds.token, creds.service_account_email
+        return {"service_account_email": creds.service_account_email, "access_token": creds.token}
 
 
 def erreur(message: str, code: int):
@@ -167,7 +172,6 @@ def creer_transfert():
         if_generation_match=0,
     )
 
-    jeton, compte = jeton_et_compte()
     entetes = {"x-goog-content-length-range": f"0,{taille}"} if LIMITE_A_L_ENVOI else None
     upload_url = bucket_fichiers().blob(objet).generate_signed_url(
         version="v4",
@@ -175,8 +179,7 @@ def creer_transfert():
         expiration=timedelta(minutes=URL_ENVOI_MINUTES),
         content_type=type_mime,
         headers=entetes,
-        service_account_email=compte,
-        access_token=jeton,
+        **options_signature(),
     )
 
     reponse = {"id": transfert_id, "upload_url": upload_url, "content_type": type_mime}
@@ -195,14 +198,12 @@ def lire_transfert(transfert_id: str):
 
     reponse = {k: meta.get(k) for k in ("id", "nom", "taille", "statut", "expire")}
     if meta.get("statut") == "pret":
-        jeton, compte = jeton_et_compte()
-        # URL régénérée à chaque appel ; le navigateur propose d'enregistrer sous le nom d'origine.
+            # URL régénérée à chaque appel ; le navigateur propose d'enregistrer sous le nom d'origine.
         reponse["download_url"] = bucket_fichiers().blob(meta["objet"]).generate_signed_url(
             version="v4",
             method="GET",
             expiration=timedelta(minutes=URL_LECTURE_MINUTES),
             response_disposition=f'attachment; filename="{meta["nom"]}"',
-            service_account_email=compte,
-            access_token=jeton,
+            **options_signature(),
         )
     return jsonify(reponse), 200
