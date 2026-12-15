@@ -1,0 +1,31 @@
+# Les trois conteneurs de la VM (X1). Aucun « ports: » : rien n'est publié hors de la VM (R3).
+# cloudflared ouvre une connexion SORTANTE vers Cloudflare ; les visiteurs entrent par elle (R4).
+
+services:
+  api:
+    build: ./api
+    restart: unless-stopped            # X2 : redémarre après une panne ou un reboot de la VM
+    env_file: .env                     # noms des buckets, limite de taille : rien en dur
+    expose: ["8080"]                   # visible uniquement sur le réseau Docker interne
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/sante')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    expose: ["8080"]
+    depends_on: [api]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    # Tunnel rapide (TryCloudflare) : aucune connexion Cloudflare requise, adresse *.trycloudflare.com
+    # nouvelle à chaque redémarrage du conteneur.
+    command: tunnel --no-autoupdate --url http://frontend:8080
+    # Tunnel nommé (bonus) : remplacer la ligne ci-dessus par
+    #   command: tunnel --no-autoupdate run
+    # et ajouter TUNNEL_TOKEN=... dans .env (jamais dans le dépôt).
+    depends_on: [frontend]

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudTransfert · téléchargement</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="carte">
+    <h1>Un fichier vous attend</h1>
+    <dl id="infos" hidden>
+      <dt>Fichier</dt><dd id="nom"></dd>          <!-- 7 -->
+      <dt>Taille</dt><dd id="taille"></dd>        <!-- 8 -->
+      <dt>Expire le</dt><dd id="expire"></dd>     <!-- 9 -->
+    </dl>
+    <button id="telecharger" type="button" hidden>Télécharger</button> <!-- 10 -->
+    <p id="erreur" class="erreur" hidden></p>                          <!-- 11 -->
+  </main>
+  <script src="/telechargement.js"></script>
+</body>
+</html>

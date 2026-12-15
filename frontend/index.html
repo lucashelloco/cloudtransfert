@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudTransfert</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="carte">
+    <h1>CloudTransfert</h1>
+    <form id="formulaire" novalidate>
+      <!-- 1 -->
+      <label for="fichier">Fichier</label>
+      <input id="fichier" type="file" required>
+      <p id="erreur-fichier" class="erreur" hidden></p>
+
+      <!-- 2 -->
+      <label for="destinataire">E-mail du destinataire</label>
+      <input id="destinataire" type="email" required placeholder="destinataire@exemple.fr" maxlength="254">
+
+      <!-- 3 -->
+      <label for="message">Message (facultatif)</label>
+      <textarea id="message" maxlength="500" rows="3" placeholder="Quelques mots pour le destinataire"></textarea>
+
+      <div class="ligne">
+        <!-- 4 -->
+        <button id="envoyer" type="submit" disabled>Envoyer</button>
+        <!-- 5 -->
+        <progress id="progression" max="100" value="0"></progress>
+        <span id="pourcentage">0 %</span>
+      </div>
+    </form>
+
+    <!-- 6 -->
+    <section id="etat" class="etat" hidden>
+      <p id="etat-texte"></p>
+      <div id="lien-zone" hidden>
+        <p>Lien à partager :</p>
+        <input id="lien" type="text" readonly>
+        <button id="copier" type="button">Copier</button>
+      </div>
+    </section>
+  </main>
+  <script src="/envoi.js"></script>
+</body>
+</html>
