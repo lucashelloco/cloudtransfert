@@ -13,7 +13,7 @@ import os
 from google.cloud import logging as cloud_logging
 from google.cloud import pubsub_v1
 
-ABONNEMENT = os.environ["ABONNEMENT_PRET"]          # projects/<projet>/subscriptions/ct-notifier
+ABONNEMENT = os.environ.get("ABONNEMENT_PRET", "")  # conteneur seulement ; inutile en Cloud Run function
 ADRESSE_PUBLIQUE = os.environ["ADRESSE_PUBLIQUE"].rstrip("/")
 NOM_JOURNAL = "cloudtransfert-notifier"
 

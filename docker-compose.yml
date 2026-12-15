@@ -38,8 +38,10 @@ services:
     # et ajouter TUNNEL_TOKEN=... dans .env (jamais dans le dépôt).
     depends_on: [frontend]
 
-  # Chaîne d'événements : Cloud Storage -> Pub/Sub -> on-upload -> Pub/Sub -> notifier.
+  # Chaîne d'événements en conteneurs : Cloud Storage -> Pub/Sub -> on-upload -> Pub/Sub -> notifier.
+  # Profil « evenements-conteneurs » : non lancés quand la chaîne tourne en Cloud Run functions.
   on-upload:
+    profiles: ["evenements-conteneurs"]   # seulement si MODE_EVENEMENTS=conteneurs
     build: ./evenements
     command: ["python", "on_upload.py"]
     restart: unless-stopped
@@ -50,6 +52,7 @@ services:
       - ./secrets/cle.json:/secrets/cle.json:ro
 
   notifier:
+    profiles: ["evenements-conteneurs"]   # seulement si MODE_EVENEMENTS=conteneurs
     build: ./evenements
     command: ["python", "notifier.py"]
     restart: unless-stopped

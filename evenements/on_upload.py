@@ -21,7 +21,7 @@ from google.cloud import pubsub_v1, storage
 
 BUCKET_META = os.environ["BUCKET_META"]
 PREFIXE_META = os.environ.get("PREFIXE_META", "")      # « meta/ » si un seul bucket
-ABONNEMENT = os.environ["ABONNEMENT_OBJETS"]   # projects/<projet>/subscriptions/ct-on-upload
+ABONNEMENT = os.environ.get("ABONNEMENT_OBJETS", "")  # conteneur seulement ; inutile en Cloud Run function
 SUJET_PRET = os.environ["SUJET_PRET"]          # projects/<projet>/topics/ct-fichier-pret
 TAILLE_MAX_OCTETS = int(os.environ.get("TAILLE_MAX_OCTETS", 5 * 1024**3))
 

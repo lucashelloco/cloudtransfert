@@ -41,6 +41,15 @@ else
   SA_EMAIL=""
 fi
 
+# Chaîne d'événements : « conteneurs » (on-upload et notifier sur la VM)
+# ou « fonctions » (Cloud Run functions déclenchées par Eventarc depuis les mêmes sujets).
+MODE_EVENEMENTS="${MODE_EVENEMENTS:-conteneurs}"
+FN_ON_UPLOAD="ct-on-upload${SUFFIXE}"
+FN_NOTIFIER="ct-notifier${SUFFIXE}"
+# Compte des fonctions et des déclencheurs : le compte Compute par défaut, le seul que nous
+# pouvons attacher (iam.serviceAccounts.actAs). Aucune clé : Cloud Run fournit l'identité.
+SA_FONCTIONS="${SA_FONCTIONS:-$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null)-compute@developer.gserviceaccount.com}"
+
 VPC="ct-vpc${SUFFIXE}"
 SOUS_RESEAU="ct-sous-reseau${SUFFIXE}"
 PLAGE="10.10.0.0/24"

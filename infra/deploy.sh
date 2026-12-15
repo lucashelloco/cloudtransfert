@@ -264,7 +264,14 @@ maj_adresse() {
   echo "==> notifier : nouvelle adresse dans le courriel simulé"
   ssh_vm "set -e
     sudo sed -i 's|^ADRESSE_PUBLIQUE=.*|ADRESSE_PUBLIQUE=${adresse}|' ${DOSSIER_VM}/.env
-    cd ${DOSSIER_VM} && sudo docker compose up -d --force-recreate notifier" >/dev/null
+    cd ${DOSSIER_VM}
+    if [ ${MODE_EVENEMENTS} = conteneurs ]; then
+      sudo docker compose --profile evenements-conteneurs up -d --force-recreate notifier
+    fi" >/dev/null
+  if [ "$MODE_EVENEMENTS" = fonctions ] && existe gcloud run services describe "$FN_NOTIFIER" --region="$REGION"; then
+    gcloud run services update "$FN_NOTIFIER" --region="$REGION" --update-env-vars="ADRESSE_PUBLIQUE=${adresse}" --quiet >/dev/null
+    echo "    fonction ${FN_NOTIFIER} mise à jour"
+  fi
 }
 
 jalon5() {
@@ -311,7 +318,12 @@ jalon5() {
     sudo chown -R ${UID_CONTENEURS}:${UID_CONTENEURS} ${DOSSIER_VM}/secrets
     sudo chmod 700 ${DOSSIER_VM}/secrets
     sudo chmod 400 ${DOSSIER_VM}/secrets/cle.json
-    sudo docker compose up -d --build
+    if [ ${MODE_EVENEMENTS} = conteneurs ]; then
+      sudo docker compose --profile evenements-conteneurs up -d --build
+    else
+      sudo docker compose up -d --build
+      sudo docker compose --profile evenements-conteneurs rm -sf on-upload notifier 2>/dev/null || true
+    fi
     sudo docker compose ps"
 
   maj_adresse
@@ -345,6 +357,45 @@ jalon6() {
   fi
   echo "==> Conteneurs de la chaîne d'événements"
   ssh_vm "cd ${DOSSIER_VM} && sudo docker compose ps on-upload notifier && sudo docker compose logs --tail=5 on-upload notifier"
+}
+
+# ---------------------------------------------------------------------------
+# Chaîne d'événements en Cloud Run functions : même logique que les conteneurs, déclenchée par
+# Eventarc depuis les sujets existants (la notification du bucket ne change pas).
+deployer_fonctions() {
+  echo "==> Cloud Run functions ${FN_ON_UPLOAD} et ${FN_NOTIFIER} (compte ${SA_FONCTIONS})"
+  local src adresse="https://adresse-pas-encore-connue"
+  [ -s "${ETAT}/adresse" ] && adresse="$(cat "${ETAT}/adresse")"
+  src="$(mktemp -d)"
+  cp "${RACINE}/fonctions/main.py" "${RACINE}/fonctions/requirements.txt" \
+     "${RACINE}/evenements/on_upload.py" "${RACINE}/evenements/notifier.py" "$src/"
+  local commun=(--source="$src" --base-image=python312 --region="$REGION" --service-account="$SA_FONCTIONS"
+                --no-allow-unauthenticated --ingress=internal --max-instances=5 --memory=512Mi --quiet)
+  gcloud run deploy "$FN_ON_UPLOAD" --function=on_upload_fn "${commun[@]}" \
+    --set-env-vars="BUCKET_META=${BUCKET_META},PREFIXE_META=${PREFIXE_META},SUJET_PRET=projects/${PROJECT_ID}/topics/${SUJET_PRET},TAILLE_MAX_OCTETS=${TAILLE_MAX_OCTETS}"
+  gcloud run deploy "$FN_NOTIFIER" --function=notifier_fn "${commun[@]}" \
+    --set-env-vars="ADRESSE_PUBLIQUE=${adresse}"
+  rm -rf "$src"
+
+  echo "==> Déclencheurs Eventarc (Pub/Sub -> fonctions)"
+  local paire fn sujet
+  for paire in "${FN_ON_UPLOAD}:${SUJET_OBJETS}" "${FN_NOTIFIER}:${SUJET_PRET}"; do
+    fn="${paire%%:*}"; sujet="${paire#*:}"
+    if existe gcloud eventarc triggers describe "${fn}-declencheur" --location="$REGION"; then
+      echo "    déjà en place : ${fn}-declencheur"
+    else
+      gcloud eventarc triggers create "${fn}-declencheur" --location="$REGION" \
+        --destination-run-service="$fn" --destination-run-region="$REGION" \
+        --event-filters="type=google.cloud.pubsub.topic.v1.messagePublished" \
+        --transport-topic="projects/${PROJECT_ID}/topics/${sujet}" \
+        --service-account="$SA_FONCTIONS"
+    fi
+  done
+}
+
+arreter_conteneurs_evenements() {
+  echo "==> Arrêt des conteneurs on-upload et notifier sur ${VM} (remplacés par les fonctions)"
+  ssh_vm "cd ${DOSSIER_VM} && sudo docker compose --profile evenements-conteneurs rm -sf on-upload notifier && sudo docker compose ps"
 }
 
 # ---------------------------------------------------------------------------
@@ -388,6 +439,8 @@ case "${1:-}" in
   tout) jalon1; jalon2; jalon3; jalon4; jalon5; jalon6
         echo; echo "CloudTransfert : $(cat "${ETAT}/adresse")" ;;
   adresse) maj_adresse ;;
+  fonctions) deployer_fonctions ;;
+  arreter-conteneurs) arreter_conteneurs_evenements ;;
   verifier) verifier ;;
-  *) echo "Usage : $0 {1|2|3|4|5|6|tout|adresse|verifier}" >&2; exit 1 ;;
+  *) echo "Usage : $0 {1|2|3|4|5|6|tout|adresse|fonctions|arreter-conteneurs|verifier}" >&2; exit 1 ;;
 esac
