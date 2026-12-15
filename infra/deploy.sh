@@ -314,10 +314,18 @@ jalon5() {
 }
 
 # ---------------------------------------------------------------------------
+# Sujets visés par les notifications d'un bucket (gcloud les range sous « Notification Configuration »).
+sujets_notifies() {
+  gcloud storage buckets notifications list "gs://$1" --format=json 2>/dev/null | python3 -c '
+import json, sys
+for n in json.load(sys.stdin):
+    c = n.get("Notification Configuration", n)
+    print(c.get("topic", ""), ",".join(c.get("event_types", [])), c.get("object_name_prefix", ""))'
+}
+
 jalon6() {
   echo "==> Jalon 6 · Notification du bucket des fichiers vers ${SUJET_OBJETS} (objets uploads/ seulement)"
-  if gcloud storage buckets notifications list "gs://${BUCKET_FICHIERS}" --format='value(topic)' 2>/dev/null \
-      | grep -q "/topics/${SUJET_OBJETS}\$"; then
+  if sujets_notifies "$BUCKET_FICHIERS" | grep -q "/topics/${SUJET_OBJETS} "; then
     echo "    déjà en place"
   elif ! gcloud storage buckets notifications create "gs://${BUCKET_FICHIERS}" --topic="$SUJET_OBJETS" \
       --event-types=OBJECT_FINALIZE --payload-format=json --object-prefix=uploads/ 2>"${ETAT}/notif.err"; then
@@ -359,7 +367,7 @@ verifier() {
   ssh_vm "sudo docker compose -f ${DOSSIER_VM}/docker-compose.yml ps"
   [ -s "${ETAT}/adresse" ] && { printf '    %s/api/sante -> ' "$(cat "${ETAT}/adresse")"; curl -fsS "$(cat "${ETAT}/adresse")/api/sante"; echo; }
   echo "==> Jalon 6 : notification du bucket"
-  gcloud storage buckets notifications list "gs://${BUCKET_FICHIERS}" --format='table(topic,event_types.list(),payload_format)'
+  sujets_notifies "$BUCKET_FICHIERS"
   echo "==> Jalon 6 : derniers courriels simulés (journaux du conteneur notifier)"
   ssh_vm "sudo docker compose -f ${DOSSIER_VM}/docker-compose.yml logs --no-log-prefix notifier 2>&1 | grep 'COURRIEL' | tail -5"
   echo "==> Jalon 6 : derniers courriels simulés (Cloud Logging, si logWriter accordé)"
