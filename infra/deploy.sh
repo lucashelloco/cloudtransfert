@@ -195,8 +195,13 @@ jalon3() {
 # ---------------------------------------------------------------------------
 jalon4() {
   if [ "$VM_EXISTANTE" = 1 ]; then
-    echo "==> Jalon 4 · VM existante ${VM} (${ZONE}) : rien à créer, vérification de Docker"
-    ssh_vm "docker --version && docker compose version"
+    echo "==> Jalon 4 · VM existante ${VM} (${ZONE}) : vérification de Docker, Docker Compose et git"
+    if ! ssh_vm "docker --version && docker compose version && git --version" 2>/dev/null; then
+      echo "    manquants : installation avec infra/vm-startup.sh (quelques minutes)"
+      gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet --command="sudo bash -s" \
+        < "${RACINE}/infra/vm-startup.sh"
+      ssh_vm "docker --version && docker compose version && git --version"
+    fi
     return
   fi
   echo "==> Jalon 4 · VPC dédié, Cloud NAT, VM sans IP publique (R1, R2)"
@@ -284,7 +289,7 @@ jalon5() {
   exiger_cle
   echo "==> Jalon 5 · Conteneurs sur la VM et tunnel Cloudflare (R3, R4, X1, X2)"
   # La VM construit les images à partir de GitHub : ce qui n'est pas poussé n'est pas déployé.
-  if [ -n "$(git -C "$RACINE" status --porcelain 2>/dev/null)" ] || \
+  if [ -n "$(git -C "$RACINE" status --porcelain --untracked-files=no 2>/dev/null)" ] || \
      [ "$(git -C "$RACINE" rev-parse HEAD 2>/dev/null)" != "$(git -C "$RACINE" rev-parse "origin/${BRANCHE}" 2>/dev/null)" ]; then
     echo "    ATTENTION : des changements locaux ne sont pas sur GitHub ; la VM déploie origin/${BRANCHE}." >&2
   fi
@@ -410,6 +415,8 @@ arreter_conteneurs_evenements() {
 
 # ---------------------------------------------------------------------------
 verifier() {
+  # Vérification seulement : une lecture refusée (droits IAM, par exemple) ne doit pas tout arrêter.
+  set +e
   echo "==> Jalon 1 : API activées"
   gcloud services list --enabled --format='value(config.name)' | grep -E "$(IFS='|'; echo "${API_REQUISES[*]}")" | sort
   for b in "$BUCKET_FICHIERS" "$BUCKET_META"; do
@@ -422,9 +429,11 @@ verifier() {
   for s in "$SUJET_OBJETS" "$SUJET_PRET"; do
     echo "==> Jalon 3 : IAM du sujet ${s}"; gcloud pubsub topics get-iam-policy "$s" --format='yaml(bindings)'
   done
-  for a in "$ABO_OBJETS" "$ABO_PRET"; do
-    echo "==> Jalon 3 : IAM de l'abonnement ${a}"; gcloud pubsub subscriptions get-iam-policy "$a" --format='yaml(bindings)'
-  done
+  if [ "$MODE_EVENEMENTS" = conteneurs ]; then
+    for a in "$ABO_OBJETS" "$ABO_PRET"; do
+      echo "==> Jalon 3 : IAM de l'abonnement ${a}"; gcloud pubsub subscriptions get-iam-policy "$a" --format='yaml(bindings)'
+    done
+  fi
   echo "==> Jalon 4 : VM (aucune IP externe, aucun compte de service attendus)"
   gcloud compute instances describe "$VM" --zone="$ZONE" \
     --format='table(name,status,networkInterfaces[0].networkIP,networkInterfaces[0].accessConfigs[0].natIP:label=IP_EXTERNE,serviceAccounts[0].email:label=COMPTE)'
@@ -436,11 +445,15 @@ verifier() {
   [ -s "${ETAT}/adresse" ] && { printf '    %s/api/sante -> ' "$(cat "${ETAT}/adresse")"; curl -fsS "$(cat "${ETAT}/adresse")/api/sante"; echo; }
   echo "==> Jalon 6 : notification du bucket"
   sujets_notifies "$BUCKET_FICHIERS"
-  echo "==> Jalon 6 : derniers courriels simulés (journaux du conteneur notifier)"
-  ssh_vm "sudo docker compose -f ${DOSSIER_VM}/docker-compose.yml logs --no-log-prefix notifier 2>&1 | grep 'COURRIEL' | tail -5"
-  echo "==> Jalon 6 : derniers courriels simulés (Cloud Logging, si logWriter accordé)"
-  gcloud logging read "logName=\"projects/${PROJECT_ID}/logs/cloudtransfert-notifier\"" \
-    --limit=5 --freshness=1d --format='value(timestamp,textPayload)' 2>/dev/null || true
+  echo "==> Jalon 6 : derniers courriels simulés"
+  if [ "$MODE_EVENEMENTS" = fonctions ]; then
+    gcloud run services list --region="$REGION" --format='table(metadata.name,status.url)' 2>/dev/null \
+      | grep -E "NAME|${FN_ON_UPLOAD}|${FN_NOTIFIER}"
+    gcloud logging read "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${FN_NOTIFIER}\" AND jsonPayload.message:\"COURRIEL\"" \
+      --limit=5 --freshness=1d --format='value(timestamp,jsonPayload.message)'
+  else
+    ssh_vm "sudo docker compose -f ${DOSSIER_VM}/docker-compose.yml --profile evenements-conteneurs logs --no-log-prefix notifier 2>&1 | grep 'COURRIEL' | tail -5"
+  fi
 }
 
 # ---------------------------------------------------------------------------

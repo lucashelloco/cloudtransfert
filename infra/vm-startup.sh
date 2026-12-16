@@ -3,6 +3,10 @@
 # Il est rejoué à chaque démarrage : il ne fait rien si Docker est déjà là.
 set -euo pipefail
 
+if ! command -v git >/dev/null 2>&1; then
+  apt-get update && apt-get install -y git
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   apt-get update
   apt-get install -y ca-certificates curl git
